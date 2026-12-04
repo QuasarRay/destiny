@@ -215,7 +215,15 @@ impl DockerGuard {
         external::run(
             "shadow-db",
             "sudo",
-            &["incus", "launch", "destiny-ci-postgres", &name, "--ephemeral"],
+            &[
+                "incus",
+                "launch",
+                "destiny-ci-postgres",
+                &name,
+                "--ephemeral",
+                "-c",
+                "security.nesting=true",
+            ],
         )?;
         external::retry_until("PostgreSQL readiness", Duration::from_secs(120), || {
             Ok(external::command_status(
@@ -351,12 +359,12 @@ impl DockerGuard {
             Command::new("sudo").args(["incus", "delete", &instance, "--force"]),
             Duration::from_secs(90),
         );
-        if let Err(error) = status {
-            results.push(Err(error));
-        } else if let Ok(code) = status {
-            if !code.success() {
-                results.push(Err(fail(format!("Incus PostgreSQL cleanup failed: {code}"))));
-            }
+        match status {
+            Ok(code) if code.success() => {}
+            Ok(code) => results.push(Err(fail(format!(
+                "Incus PostgreSQL cleanup failed: {code}"
+            )))),
+            Err(error) => results.push(Err(error)),
         }
         failures(results)
     }
