@@ -120,19 +120,8 @@ if (-not $activeSystemIncus) {
     $unitName = 'destiny-incus.service'
     $unitPath = "/etc/systemd/system/$unitName"
     $daemon = (Get-Command incusd -ErrorAction Stop).Source
-    # Incus bridge dnsmasq requires DBus. Resolve it from Nix rather than
-    # exporting mixed glibc libraries into GitHub's Python test processes.
-    Push-Location -LiteralPath $root
-    try {
-        $dbusLib = (& nix --extra-experimental-features 'nix-command flakes' build `
-            --no-link --print-out-paths '.#incusLibDbus') -join ''
-        if ($LASTEXITCODE -ne 0 -or -not $dbusLib) {
-            throw 'Cannot resolve the Nix DBus library for Incus.'
-        }
-    } finally { Pop-Location }
-    if (-not (Test-Path -LiteralPath (Join-Path $dbusLib 'lib') -PathType Container)) {
-        throw 'Nix DBus shared-library directory is missing.'
-    }
+    # The Nix tool profile provides dnsmasq with DBus support disabled;
+    # bridge DHCP/DNS therefore needs no cross-distribution library paths.
     $unitText = @"
 [Unit]
 Description=Destiny Incus daemon from a Nix-managed tool profile
@@ -142,7 +131,6 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=PATH=${toolsBin}:/usr/sbin:/usr/bin:/sbin:/bin
-Environment=LD_LIBRARY_PATH=$dbusLib/lib
 ExecStart=$daemon --group incus-admin
 Restart=on-failure
 RestartSec=2
