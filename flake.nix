@@ -42,7 +42,6 @@
         pkg-config
         powershell
         protobuf
-        python312
         rustup
         rsync
         shadow
@@ -65,7 +64,7 @@
         ignoreCollisions = true;
       };
       devShells.${system}.default = pkgs.mkShell {
-        packages = toolPackages;
+        packages = toolPackages ++ [ pkgs.python312 ];
         shellHook = ''
           export DESTINY_SUSPEND_HASH_PROVENANCE=true
           echo "Destiny native development shell (provenance suspended; no containers started)"
