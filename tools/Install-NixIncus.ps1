@@ -1,0 +1,188 @@
+#Requires -Version 7.4
+# Nix-managed tools on CachyOS or Ubuntu; Incus is opt-in during native development.
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [switch] $ConfigureIncus,
+    [switch] $BuildImages,
+    [switch] $LaunchSupport,
+    [switch] $SkipNixBootstrap,
+    [string] $SupportInstance = 'destiny-ci-support'
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $IsLinux) { throw 'Linux is required for Nix/Incus bootstrap.' }
+if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+    throw 'The Nix/Incus image configurations currently target x86_64-linux.'
+}
+if ($LaunchSupport -and -not $BuildImages) {
+    throw 'Pass -BuildImages together with -LaunchSupport.'
+}
+if ($BuildImages -and -not $ConfigureIncus) {
+    throw 'Pass -ConfigureIncus when building and importing Incus images.'
+}
+if ($SupportInstance -notmatch '^[a-z][a-z0-9-]*$') {
+    throw 'Invalid Incus instance name.'
+}
+
+$root = Split-Path -Parent $PSScriptRoot
+$profile = Join-Path $HOME '.local/state/nix/profiles/destiny-ci-tools'
+$installNix = (Get-Command nix -ErrorAction SilentlyContinue)
+if (-not $installNix) {
+    foreach ($candidate in @('/nix/var/nix/profiles/default/bin/nix',
+            (Join-Path $HOME '.nix-profile/bin/nix'))) {
+        if (Test-Path -LiteralPath $candidate) {
+            $env:PATH = "$(Split-Path -Parent $candidate):$env:PATH"
+            $installNix = Get-Command nix -ErrorAction SilentlyContinue
+            break
+        }
+    }
+}
+if (-not $installNix) {
+    if ($SkipNixBootstrap) { throw 'Nix is missing and -SkipNixBootstrap was selected.' }
+    if ($PSCmdlet.ShouldProcess('Nix package manager', 'Install via the official NixOS community installer')) {
+        $script = Join-Path ([IO.Path]::GetTempPath()) "destiny-nix-installer-$PID.sh"
+        try {
+            & curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error `
+                --output $script https://channels.nixos.org/nix-latest/nix-installer
+            if ($LASTEXITCODE -ne 0) { throw 'Could not download the official Nix installer.' }
+            & sh $script install linux --no-confirm
+            if ($LASTEXITCODE -ne 0) { throw 'Nix installation failed.' }
+        } finally {
+            Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+        }
+        $env:PATH = "/nix/var/nix/profiles/default/bin:$env:PATH"
+    }
+}
+
+if (-not (Get-Command nix -ErrorAction SilentlyContinue)) {
+    if ($WhatIfPreference) { return }
+    throw 'Nix is not available after installation.'
+}
+
+if ($PSCmdlet.ShouldProcess($profile, 'Install the complete Destiny CI/host dependency profile with Nix')) {
+    $parent = Split-Path -Parent $profile
+    [void][IO.Directory]::CreateDirectory($parent)
+    Push-Location -LiteralPath $root
+    try {
+        # Nix itself verifies store contents; only Destiny workflow provenance is suspended.
+        & nix --extra-experimental-features 'nix-command flakes' profile install `
+            --profile $profile '.#ci-tools'
+        if ($LASTEXITCODE -ne 0) { throw 'Nix failed to install the Destiny dependency profile.' }
+    } finally { Pop-Location }
+}
+
+$toolsBin = Join-Path $profile 'bin'
+if (Test-Path -LiteralPath $toolsBin) {
+    $env:PATH = "${toolsBin}:$env:PATH"
+    if ($env:GITHUB_PATH) { Add-Content -LiteralPath $env:GITHUB_PATH -Value $toolsBin }
+}
+$env:DESTINY_SUSPEND_HASH_PROVENANCE = 'true'
+if ($env:GITHUB_ENV) {
+    Add-Content -LiteralPath $env:GITHUB_ENV -Value 'DESTINY_SUSPEND_HASH_PROVENANCE=true'
+}
+if ($WhatIfPreference) { return }
+
+foreach ($name in @('nix', 'incus', 'incusd', 'helm', 'kubectl', 'pwsh', 'python3', 'rustup')) {
+    if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+        throw "Missing $name in the Nix profile."
+    }
+}
+
+if (-not $ConfigureIncus) {
+    Write-Host "Nix profile ready: $profile. No containers or Incus daemon were started."
+    return
+}
+
+# On Ubuntu runner and CachyOS we run the *Nix-installed* daemon from systemd,
+# without installing an OS-distribution Incus package.
+$existingDaemon = & systemctl is-active incus.service 2>$null
+$activeSystemIncus = ($LASTEXITCODE -eq 0)
+if (-not $activeSystemIncus) {
+    $unitName = 'destiny-incus.service'
+    $unitPath = "/etc/systemd/system/$unitName"
+    $daemon = (Get-Command incusd -ErrorAction Stop).Source
+    if (-not (Test-Path -LiteralPath $unitPath)) {
+        $unitText = @"
+[Unit]
+Description=Destiny Incus daemon from a Nix-managed tool profile
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=$toolsBin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=$daemon --group incus-admin
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+"@
+        $tempUnit = Join-Path ([IO.Path]::GetTempPath()) "destiny-incus-$PID.service"
+        try {
+            [IO.File]::WriteAllText($tempUnit, $unitText)
+            & sudo install -m 0644 -- $tempUnit $unitPath
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to install Incus systemd unit.' }
+        } finally {
+            Remove-Item -LiteralPath $tempUnit -Force -ErrorAction SilentlyContinue
+        }
+    }
+    & sudo systemctl daemon-reload
+    if ($LASTEXITCODE -ne 0) { throw 'Could not reload systemd.' }
+    & sudo systemctl enable --now $unitName
+    if ($LASTEXITCODE -ne 0) { throw 'Could not start Nix-managed Incus daemon.' }
+}
+
+# System containers are privileged to manage the host through the daemon.
+# Never add the active user to incus-admin implicitly. Use sudo for management.
+& sudo incus admin waitready --timeout 90
+if ($LASTEXITCODE -ne 0) { throw 'Incus daemon is not ready.' }
+$pools = & sudo incus storage list --format json
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Incus storage pools.' }
+if ((@($pools | ConvertFrom-Json).Count) -eq 0) {
+    & sudo incus admin init --minimal
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize Incus.' }
+}
+Write-Host 'Nix-managed Incus daemon ready.'
+
+if (-not $BuildImages) { return }
+
+function Import-Image([string] $Configuration, [string] $Alias) {
+    $exists = & sudo incus image info $Alias 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "Incus image already available: $Alias"
+        return
+    }
+    Push-Location -LiteralPath $root
+    try {
+        $path = ".#nixosConfigurations.$Configuration.config.system.build"
+        $metadata = (& nix --extra-experimental-features 'nix-command flakes' build `
+            --no-link --print-out-paths "$path.metadata") -join ''
+        if ($LASTEXITCODE -ne 0) { throw "Nix image metadata build failed: $Configuration" }
+        $filesystem = (& nix --extra-experimental-features 'nix-command flakes' build `
+            --no-link --print-out-paths "$path.squashfs") -join ''
+        if ($LASTEXITCODE -ne 0) { throw "Nix squashfs build failed: $Configuration" }
+        $metaTar = Join-Path $metadata 'tarball/nixos-system-x86_64-linux.tar.xz'
+        if (-not (Test-Path -LiteralPath $metaTar -PathType Leaf)) {
+            throw "Generated Incus metadata is missing: $metaTar"
+        }
+        if (-not (Test-Path -LiteralPath $filesystem -PathType Leaf)) {
+            throw "Generated NixOS filesystem is missing: $filesystem"
+        }
+        & sudo incus image import $metaTar $filesystem --alias $Alias
+        if ($LASTEXITCODE -ne 0) { throw "Incus image import failed: $Configuration" }
+    } finally { Pop-Location }
+}
+Import-Image -Configuration 'ciSupport' -Alias 'destiny-ci-support'
+Import-Image -Configuration 'ciPostgres' -Alias 'destiny-ci-postgres'
+
+if ($LaunchSupport) {
+    & sudo incus info $SupportInstance *> $null
+    if ($LASTEXITCODE -ne 0) {
+        & sudo incus launch destiny-ci-support $SupportInstance
+        if ($LASTEXITCODE -ne 0) { throw 'Could not launch NixOS support container.' }
+    }
+    & sudo incus exec $SupportInstance -- /run/current-system/sw/bin/pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+    if ($LASTEXITCODE -ne 0) { throw 'Incus NixOS support container is not ready.' }
+}
+Write-Host 'NixOS Incus images installed. Kubernetes configuration was not modified.'
