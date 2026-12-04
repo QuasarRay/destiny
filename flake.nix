@@ -62,12 +62,14 @@
       # Expose only the Nix DBus shared-library closure for the Incus service.
       # Do not publish this library path globally in CI: Ubuntu Python uses a
       # different glibc ABI.
-      packages.${system}.incusLibDbus = nixpkgs.lib.getLib pkgs.dbus;
-      packages.${system}.ci-tools = pkgs.buildEnv {
-        name = "destiny-ci-tools";
-        paths = toolPackages;
-        pathsToLink = [ "/bin" ];
-        ignoreCollisions = true;
+      packages.${system} = {
+        incusLibDbus = nixpkgs.lib.getLib pkgs.dbus;
+        ci-tools = pkgs.buildEnv {
+          name = "destiny-ci-tools";
+          paths = toolPackages;
+          pathsToLink = [ "/bin" ];
+          ignoreCollisions = true;
+        };
       };
       devShells.${system}.default = pkgs.mkShell {
         packages = toolPackages ++ [ pkgs.python312 ];
