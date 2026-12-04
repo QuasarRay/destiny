@@ -258,9 +258,9 @@ impl DockerGuard {
             .and_then(|entries| entries.iter().find(|entry| entry["name"] == name))
             .and_then(|entry| entry["state"]["network"]["eth0"]["addresses"].as_array())
             .and_then(|addresses| {
-                addresses.iter().find(|address| {
-                    address["family"] == "inet" && address["scope"] == "global"
-                })
+                addresses
+                    .iter()
+                    .find(|address| address["family"] == "inet" && address["scope"] == "global")
             })
             .and_then(|address| address["address"].as_str())
             .ok_or_else(|| fail("Incus PostgreSQL instance has no private IPv4 address"))?;
