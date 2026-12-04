@@ -187,7 +187,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && (hashFiles('build/shadow/*-v1.ndjson', 'build/shadow/*-differential-v1.json', 'build/shadow/expected-divergence.txt', 'build/shadow/cluster-smoke.txt') != '')
+        if: always() && (hashFiles('build/shadow/*-reference-v1.ndjson', 'build/shadow/*-differential-v1.json', 'build/shadow/expected-divergence.txt', 'build/shadow/cluster-smoke.txt') != '')
         with:
           name: destiny-shadow-fixture-v1
           path: |
