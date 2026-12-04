@@ -34,6 +34,7 @@
         jq
         kubectl
         libtool
+        lxc
         ninja
         nftables
         openssl
@@ -43,9 +44,13 @@
         protobuf
         python312
         rustup
+        rsync
+        shadow
         socat
+        squashfsTools
         tar
         unzip
+        util-linux
         xz
         zip
       ];
@@ -62,7 +67,8 @@
       devShells.${system}.default = pkgs.mkShell {
         packages = toolPackages;
         shellHook = ''
-          echo "Destiny native development shell (no container runtime started)"
+          export DESTINY_SUSPEND_HASH_PROVENANCE=true
+          echo "Destiny native development shell (provenance suspended; no containers started)"
         '';
       };
 
