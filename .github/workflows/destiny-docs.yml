@@ -48,6 +48,17 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: destiny_docs/requirements.lock
+      - name: Select ABI-compatible Python 3.12 runtime
+        run: |
+          $bin = Join-Path $env:pythonLocation 'bin'
+          $python = Join-Path $bin 'python'
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+            throw "Hosted Python not found: $python"
+          }
+          $env:PATH = "$bin$([IO.Path]::PathSeparator)$env:PATH"
+          & $python -c 'import sys, ssl; print(sys.executable); print(ssl.OPENSSL_VERSION)'
+          if ($LASTEXITCODE -ne 0) { throw 'Hosted Python SSL/ABI is unusable.' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
       - name: Verify the original and migrated source and test references
         run: ./.github/workflows/target/x86_64-unknown-linux-musl/release/ci-docs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
