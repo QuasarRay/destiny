@@ -95,6 +95,12 @@ if (-not $ConfigureIncus) {
 
 # On Ubuntu runner and CachyOS we run the *Nix-installed* daemon from systemd,
 # without installing an OS-distribution Incus package.
+# The administrative daemon socket group is required even if access uses sudo.
+& getent group incus-admin *> $null
+if ($LASTEXITCODE -ne 0) {
+    & sudo groupadd --system incus-admin
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create incus-admin system group.' }
+}
 $existingDaemon = & systemctl is-active incus.service 2>$null
 $activeSystemIncus = ($LASTEXITCODE -eq 0)
 if (-not $activeSystemIncus) {
@@ -179,7 +185,7 @@ Import-Image -Configuration 'ciPostgres' -Alias 'destiny-ci-postgres'
 if ($LaunchSupport) {
     & sudo incus info $SupportInstance *> $null
     if ($LASTEXITCODE -ne 0) {
-        & sudo incus launch destiny-ci-support $SupportInstance
+        & sudo incus launch destiny-ci-support $SupportInstance -c security.nesting=true
         if ($LASTEXITCODE -ne 0) { throw 'Could not launch NixOS support container.' }
     }
     & sudo incus exec $SupportInstance -- /run/current-system/sw/bin/pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
