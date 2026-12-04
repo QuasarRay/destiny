@@ -28,7 +28,7 @@
         gnugrep
         gnused
         gzip
-        helm
+        kubernetes-helm
         incus
         iproute2
         jq
@@ -81,7 +81,7 @@
             system.stateVersion = "26.11";
             networking.hostName = "destiny-ci-support";
             environment.systemPackages = with pkgs; [
-              curl git jq helm kubectl powershell python312
+              curl git jq kubernetes-helm kubectl powershell python312
             ];
           })
         ];
