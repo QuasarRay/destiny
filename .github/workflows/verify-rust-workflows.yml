@@ -11,7 +11,6 @@ jobs:
     timeout-minutes: 70
     env:
       DESTINY_SUSPEND_HASH_PROVENANCE: 'true'
-      RUSTFLAGS: '-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -41,6 +40,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rustfmt failed.' }
           cargo +1.97.0 test --locked --manifest-path .github/workflows/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw 'Rust CI tests failed.' }
+          # Native tests must use the host C linker. Apply self-contained LLD only
+          # to the musl release binaries, where no GNU system libraries are linked.
+          $env:RUSTFLAGS = '-Clinker=rust-lld -Clinker-flavor=ld.lld -Clink-self-contained=yes'
           cargo +1.97.0 build --release --locked --manifest-path .github/workflows/Cargo.toml --target x86_64-unknown-linux-musl --bins
           if ($LASTEXITCODE -ne 0) { throw 'Rust CI compilation failed.' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
