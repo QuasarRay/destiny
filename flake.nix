@@ -48,7 +48,7 @@
         shadow
         socat
         squashfsTools
-        tar
+        gnutar
         unzip
         util-linux
         xz
