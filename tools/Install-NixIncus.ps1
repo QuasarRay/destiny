@@ -88,6 +88,13 @@ foreach ($name in @('nix', 'incus', 'incusd', 'helm', 'kubectl', 'pwsh', 'python
     }
 }
 
+# sudo commonly removes the user Nix profile from PATH, so use an absolute
+# executable path from the Nix profile for every elevated Incus operation.
+$incusExecutable = (Get-Command incus -ErrorAction Stop).Source
+$env:DESTINY_INCUS_BIN = $incusExecutable
+if ($env:GITHUB_ENV) {
+    Add-Content -LiteralPath $env:GITHUB_ENV -Value "DESTINY_INCUS_BIN=$incusExecutable"
+}
 if (-not $ConfigureIncus) {
     Write-Host "Nix profile ready: $profile. No containers or Incus daemon were started."
     return
@@ -141,12 +148,12 @@ WantedBy=multi-user.target
 
 # System containers are privileged to manage the host through the daemon.
 # Never add the active user to incus-admin implicitly. Use sudo for management.
-& sudo incus admin waitready --timeout 90
+& sudo $incusExecutable admin waitready --timeout 90
 if ($LASTEXITCODE -ne 0) { throw 'Incus daemon is not ready.' }
-$pools = & sudo incus storage list --format json
+$pools = & sudo $incusExecutable storage list --format json
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Incus storage pools.' }
 if ((@($pools | ConvertFrom-Json).Count) -eq 0) {
-    & sudo incus admin init --minimal
+    & sudo $incusExecutable admin init --minimal
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize Incus.' }
 }
 Write-Host 'Nix-managed Incus daemon ready.'
@@ -154,7 +161,7 @@ Write-Host 'Nix-managed Incus daemon ready.'
 if (-not $BuildImages) { return }
 
 function Import-Image([string] $Configuration, [string] $Alias) {
-    $exists = & sudo incus image info $Alias 2>$null
+    $exists = & sudo $incusExecutable image info $Alias 2>$null
     if ($LASTEXITCODE -eq 0) {
         Write-Host "Incus image already available: $Alias"
         return
@@ -175,7 +182,7 @@ function Import-Image([string] $Configuration, [string] $Alias) {
         if (-not (Test-Path -LiteralPath $filesystem -PathType Leaf)) {
             throw "Generated NixOS filesystem is missing: $filesystem"
         }
-        & sudo incus image import $metaTar $filesystem --alias $Alias
+        & sudo $incusExecutable image import $metaTar $filesystem --alias $Alias
         if ($LASTEXITCODE -ne 0) { throw "Incus image import failed: $Configuration" }
     } finally { Pop-Location }
 }
@@ -183,12 +190,12 @@ Import-Image -Configuration 'ciSupport' -Alias 'destiny-ci-support'
 Import-Image -Configuration 'ciPostgres' -Alias 'destiny-ci-postgres'
 
 if ($LaunchSupport) {
-    & sudo incus info $SupportInstance *> $null
+    & sudo $incusExecutable info $SupportInstance *> $null
     if ($LASTEXITCODE -ne 0) {
-        & sudo incus launch destiny-ci-support $SupportInstance -c security.nesting=true
+        & sudo $incusExecutable launch destiny-ci-support $SupportInstance -c security.nesting=true
         if ($LASTEXITCODE -ne 0) { throw 'Could not launch NixOS support container.' }
     }
-    & sudo incus exec $SupportInstance -- /run/current-system/sw/bin/pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+    & sudo $incusExecutable exec $SupportInstance -- /run/current-system/sw/bin/pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
     if ($LASTEXITCODE -ne 0) { throw 'Incus NixOS support container is not ready.' }
 }
 Write-Host 'NixOS Incus images installed. Kubernetes configuration was not modified.'
