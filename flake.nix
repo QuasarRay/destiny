@@ -103,7 +103,7 @@
             services.postgresql = {
               enable = true;
               package = pkgs.postgresql_17;
-              settings.listen_addresses = "*";
+              settings.listen_addresses = lib.mkForce "*";
               authentication = lib.mkForce ''
                 local all all peer
                 host all shadow 0.0.0.0/0 scram-sha-256
