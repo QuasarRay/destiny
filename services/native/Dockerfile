@@ -42,6 +42,8 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg/registries,sharing=locked \
 
 # The launcher is freshly compiled by GitHub Actions, not trusted by a stored hash.
 COPY .github/workflows/target/x86_64-unknown-linux-musl/release/ci-package /usr/local/bin/ci-package
+# The Rust CI packager requires the repository-root marker at runtime.
+COPY .github/workflows/Cargo.toml /src/.github/workflows/Cargo.toml
 RUN ci-package /build/native /opt/destiny-native \
     && python services/native/test_driver.py /opt/destiny-native/bin/destiny-native
 

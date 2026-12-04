@@ -53,6 +53,54 @@ kubectl -n destiny-shadow get fleet destiny-simulation
 3. Route a selected cohort of whole matches to the canary matchmaker. Keep every interacting affinity on one authority. For rollback, stop new canary placements and drain or retire the remaining canary matches before routing their affinity keys elsewhere.
 4. Promote the tested digest to production after canary verification. The Fleet rolls Ready capacity as allocated workers finish their matches. Relocate a live match within its environment when an explicit change of worker is required.
 
+## Nix dependency management and non-Kubernetes Incus helpers
+
+On CachyOS, keep the host OS and Kubernetes installation unchanged. Run the
+Nix-managed setup from PowerShell in this repository:
+
+```powershell
+pwsh -File tools/Install-NixIncus.ps1
+nix --extra-experimental-features 'nix-command flakes' develop
+```
+
+The first command bootstraps the official Nix installer if necessary and
+installs the pinned `ci-tools` profile (PowerShell, Rustup, Python 3.12,
+CMake/LLVM, Incus, Helm, kubectl and other development dependencies).
+Neither command starts Incus or any container during ordinary development.
+
+To explicitly prepare the separate Incus runtime and two NixOS support images:
+
+```powershell
+pwsh -File tools/Install-NixIncus.ps1 -ConfigureIncus -BuildImages
+```
+
+This imports NixOS system container images `destiny-ci-support` and
+`destiny-ci-postgres`. Use `-LaunchSupport` to launch a support instance.
+The PostgreSQL image uses disposable `shadow` test credentials and must
+not be published or used for persistent databases.
+
+The existing differential CI runner now creates ephemeral NixOS Incus
+PostgreSQL instead of using `postgres:17-bookworm`. Its remaining Docker
+images are preserved: they build and test exactly the OCI artifacts used by
+the **unchanged** Kind/Agones cluster tests. In CI, a pinned Nix installation
+step prepares user-space dependencies on every runner; the differential job
+also enables Incus and imports the NixOS images. Host Docker still supplies
+Kubernetes application images and the legacy test reference.
+
+Litmus remains opt-in, using an explicit kubeconfig. Helm and kubectl are
+provisioned automatically through the same Nix dependency profile if missing:
+
+```powershell
+pwsh -File tools/Install-Litmus.ps1 -Kubeconfig "$HOME/.kube/destiny-k3s.yaml" -Install
+```
+
+**Provenance:** `DESTINY_SUSPEND_HASH_PROVENANCE=true` is set in the CI jobs,
+bootstrapper and Nix development shell. This only suspends the checked-in
+workflow executable/source inventory hash check; Nix integrity and real
+image identity checks remain enabled. The canary stage stays disabled.
+The Incus/NixOS CI integration is experimental until verified on a runner.
+Do not assume it passed merely because these files were committed.
+
 ## Local CachyOS Kubernetes
 
 Run K3s directly on the developer's CachyOS host using `pwsh -File tools/Install-HostK3s.ps1 -Install`. The control plane, kubelet and containerd run as host systemd services, not inside Kind, Docker or a VM. Set `$env:KUBECONFIG = Join-Path $HOME '.kube/destiny-k3s.yaml'` before using the overlay commands above. Run the same script without `-Install` to verify the service. Provision Agones and namespace secrets separately. CI's disposable Kind installation remains isolated and does not modify the local cluster.
