@@ -1,65 +1,62 @@
-# Destiny infrastructure split implementation plan
+# Destiny Nix + Incus non-Kubernetes migration plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:executing-plans to implement this plan task-by-task.
+> **For agentic workers:** Use superpowers:executing-plans for implementation and verification.
 
-**Goal:** Configure Nix-first native CachyOS development, a host Rūsternetes alternative to K3s, and opt-in Litmus, while preserving all current CI tests and workflows until a real Talos/Incus replacement is verified.
+**Goal:** Keep the existing Kubernetes/Agones implementation unchanged; replace the independent shadow database image with Incus NixOS and bootstrap the missing tools via Nix on host and CI.
 
-**Architecture:** CachyOS runs native toolchains and Rūsternetes; Agones remains an OCI/Kubernetes component when enabled. CI's desired infrastructure is separate Incus NixOS support instances and Talos Kubernetes nodes, with Agones and the same existing workload acceptance contract.
+**Architecture:** `flake.nix` supplies the CI/host tools and NixOS Incus system images. The established Rust CI executor creates an Incus database instance for non-Kubernetes tests while Kind uses its existing OCI images and test implementation.
 
-**Tech stack:** Nix, CachyOS, PowerShell 7, Rust, Rūsternetes, Agones, Litmus Helm charts, Incus, Talos.
+**Tech stack:** Nix, CachyOS/Ubuntu, PowerShell, Incus, NixOS, Rust, Litmus Helm.
 
 **Spec:** `docs/superpowers/specs/2026-12-04-destiny-infrastructure-split-design.md`
 
 ## Global constraints
 
-- Do not create any new tests or GitHub Actions pipelines.
-- Do not remove existing tests, provenance controls, rollback or acceptance criteria.
-- Do not run chaos experiments automatically.
-- Do not replace native host CachyOS with NixOS.
-- Do not claim Talos/Incus runs on GitHub Actions without an actual cluster smoke pass.
-- Do not overwrite or stop a pre-existing K3s installation.
+- No new tests, pipelines, changed Kubernetes manifests, or different Kind node images.
+- No silent Docker fallback for the migrated PostgreSQL instance.
+- No host OS replacement; Incus is a separate host service.
+- Preserve `DESTINY_SUSPEND_HASH_PROVENANCE=true`; do not disable Nix store or downloaded-image integrity.
+- Do not launch chaos experiments or enable canary while provenance is suspended.
+
+## Work items
+
+### Task 1: Declarative dependencies
+**Files:** `flake.nix`
+- [x] Define pinned nixpkgs CI/host tool profile.
+- [x] Define NixOS support and PostgreSQL instance images.
+- [ ] Evaluate with `nix flake show` and build both images on an x86_64-linux host.
+- [ ] Commit generated `flake.lock` if desired for lockfile immutability beyond the pinned input commit.
+
+### Task 2: Non-invasive host and CI bootstrap
+**Files:** `tools/Install-NixIncus.ps1`
+- [x] Bootstrap Nix when absent and install the tool profile.
+- [x] Configure an independent Incus systemd daemon and import Nix-built images when requested.
+- [ ] Run against real CachyOS and Ubuntu 24.04 hosts.
+- [ ] Check package paths, cgroups, daemon and network capabilities.
+
+### Task 3: Replace only non-Kubernetes helper image
+**Files:** `.github/workflows/src/shadow.rs`
+- [x] Replace the PostgreSQL Docker test instance with disposable Incus NixOS.
+- [x] Pass the private Incus database address to the unchanged Docker-built candidate.
+- [ ] Verify PostgreSQL health, cross-bridge routing, teardown, and full differential report.
+
+### Task 4: Preserve and adapt existing workflows
+**Files:** `.github/workflows/verify-rust-workflows.yml`, `.github/workflows/destiny-shadow.yml`, `.github/workflows/destiny-docs.yml`
+- [x] Add pinned Nix installation and common bootstrap steps to existing jobs.
+- [x] Preserve all stages, tests, manifests, Docker/Kind/Agones steps and promotion gates.
+- [ ] Execute existing repository policy tests, Rust tests, docs and full E2E CI.
+- [ ] Correct any observed integration errors without suppressing tests.
+
+### Task 5: Litmus and user documentation
+**Files:** `tools/Install-Litmus.ps1`, `deploy/README.md`
+- [x] Resolve missing Litmus CLI dependencies through Nix.
+- [ ] Confirm Helm chart availability and explicitly targeted kubeconfig against a disposable Kubernetes installation.
+- [ ] Confirm no chaos experiment is created.
 
 ## Review focus
 
-- Unexpected root or host-wide network modifications: never perform without an explicit `-Install`.
-- Kubeconfig target: verify it exists and is the intended cluster before deploying Litmus.
-- Unsupported or missing Rūsternetes container backend: fail early without declaring Agones ready.
-- Version drift of external Git revisions, Nix inputs and Helm charts: pin before production adoption.
-- GitHub Actions VM restrictions and local image loading: block Talos promotion until verified.
-
-### Task 1: Declarative dependencies
-**Files:** create `flake.nix`.
-- [ ] Define a CachyOS-compatible Nix devShell with build, Kubernetes and infrastructure tools.
-- [ ] Define the NixOS support image for Incus separately from Talos machines.
-- [ ] Evaluate with `nix flake show` and enter with `nix develop`.
-- [ ] Commit generated `flake.lock` after evaluation on a Nix-equipped host.
-
-### Task 2: Native host Rūsternetes
-**Files:** create `tools/Install-HostRusternetes.ps1`; preserve `tools/Install-HostK3s.ps1`.
-- [ ] Pin the selected upstream Rūsternetes commit and build the binary without OCI packaging.
-- [ ] Configure loopback-only, dev-only runtime, data paths and an opt-in process launch.
-- [ ] Verify API discovery and Node registration using the resulting kubeconfig.
-- [ ] Separate lightweight native iteration from actual Agones Pod execution.
-
-### Task 3: Litmus installation
-**Files:** create `tools/Install-Litmus.ps1`.
-- [ ] Install `litmus-core` only with explicit `-Install` and `-Kubeconfig`.
-- [ ] Provide status and optional `-Uninstall`; do not launch experiments.
-- [ ] Verify Helm release, CRDs and operator availability with kubectl.
-
-### Task 4: Existing CI compatibility
-**Files:** adapt `.github/workflows/src/cluster.rs` and `.github/workflows/destiny-shadow.yml` only once Talos bootstrapping, private registry, image identity, node access and teardown work.
-- [ ] Provision Talos node(s) with Incus VMs; build or import a pinned NixOS support image.
-- [ ] Preserve the existing Agones installation, Pod readiness and real network checks.
-- [ ] Demonstrate the old `ci-cluster` smoke contract on the new provider.
-- [ ] Run existing Rust workflow unit/integration checks and the complete differential pipeline, without adding tests.
-
-### Task 5: Documentation and integration
-**Files:** modify `deploy/README.md`.
-- [ ] Document current/local/CI modes, commands, limitations and rollback.
-- [ ] Clearly mark unverified infrastructure as experimental.
-- [ ] Verify all references and generated config before merging.
-
-## Verification status
-
-This branch is **not** a declaration that all five tasks are complete. Runtime execution on the user's CachyOS laptop and on a GitHub-hosted nested-virtualization runner requires those real environments.
+- Nix profile makes no host-wide OS changes except optional Nix bootstrap.
+- Incus requires root access; only `sudo incus`, not implicit membership in `incus-admin`.
+- NixOS PostgreSQL credentials are ephemeral and private; never publish its port.
+- The existing Kind container images must not be changed or discarded.
+- Any failing dependency or runtime check must return nonzero rather than publish an old success report.
