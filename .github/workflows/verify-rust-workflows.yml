@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed.' }
           rustup target add x86_64-unknown-linux-musl --toolchain 1.97.0
           if ($LASTEXITCODE -ne 0) { throw 'Rust musl target install failed.' }
+          rustup component add rustfmt clippy --toolchain 1.97.0
+          if ($LASTEXITCODE -ne 0) { throw 'Rustfmt/Clippy installation failed.' }
       - name: Run repository policy tests
         shell: pwsh
         run: |
