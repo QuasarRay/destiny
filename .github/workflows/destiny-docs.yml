@@ -19,7 +19,7 @@ jobs:
   source-reference:
     needs: verify-workflows
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DESTINY_SUSPEND_HASH_PROVENANCE: 'true'
     steps:
@@ -27,6 +27,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # The reference is built from the pinned monolith revision.
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Install Nix-managed CI dependencies
+        run: ./tools/Install-NixIncus.ps1 -SkipNixBootstrap
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: destiny-ci-executables
