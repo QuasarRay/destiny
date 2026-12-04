@@ -174,6 +174,35 @@ if ($LASTEXITCODE -ne 0) {
     & sudo journalctl --no-pager -u destiny-incus.service -n 100
     throw 'Incus daemon is not ready; see journal above.'
 }
+
+# Incus generates its dnsmasq AppArmor profile with #include <abstractions/base>.
+# On non-NixOS hosts the default base omits /nix/store. Allow read and mmap
+# of immutable store artifacts while keeping dnsmasq's AppArmor confinement.
+# A writable/raw.dnsmasq workaround would disable confinement and is forbidden.
+$aaBase = '/etc/apparmor.d/abstractions/base'
+if ((Test-Path -LiteralPath '/sys/kernel/security/apparmor') -and
+    (Test-Path -LiteralPath $aaBase -PathType Leaf)) {
+    $aaContents = Get-Content -LiteralPath $aaBase -Raw
+    if ($aaContents -notmatch 'include(?:\\s+if\\s+exists)?\\s*<abstractions/base\\.d>') {
+        throw 'AppArmor base lacks an abstraction extension. Configure a narrowly scoped Nix store policy manually before initializing Incus.'
+    }
+    $aaDir = '/etc/apparmor.d/abstractions/base.d'
+    $aaRuleFile = Join-Path $aaDir 'destiny-nix-store'
+    $aaText = @'
+# Destiny: read/mmap immutable Nix store libraries for Incus helpers.
+# No writes, no executable transitions, and no AppArmor bypass.
+/nix/store/** mr,
+'@
+    $tempRule = Join-Path ([IO.Path]::GetTempPath()) "destiny-nix-apparmor-$PID"
+    try {
+        [IO.File]::WriteAllText($tempRule, $aaText + [Environment]::NewLine)
+        & sudo install -d -m 0755 -- $aaDir
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create AppArmor extension directory.' }
+        & sudo install -m 0644 -- $tempRule $aaRuleFile
+        if ($LASTEXITCODE -ne 0) { throw 'Could not install Nix store AppArmor access rule.' }
+    } finally { Remove-Item -LiteralPath $tempRule -Force -ErrorAction SilentlyContinue }
+    Write-Host "Installed read/mmap-only AppArmor Nix store extension: $aaRuleFile"
+}
 $pools = & sudo $incusExecutable storage list --format json
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Incus storage pools.' }
 if ((@($pools | ConvertFrom-Json).Count) -eq 0) {
