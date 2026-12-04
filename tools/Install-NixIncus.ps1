@@ -148,8 +148,24 @@ WantedBy=multi-user.target
 
 # System containers are privileged to manage the host through the daemon.
 # Never add the active user to incus-admin implicitly. Use sudo for management.
-& sudo $incusExecutable admin waitready --timeout 90
-if ($LASTEXITCODE -ne 0) { throw 'Incus daemon is not ready.' }
+# Fail quickly with actionable systemd diagnostics instead of losing ninety
+# seconds waiting for a socket that will never appear.
+Start-Sleep -Seconds 3
+& sudo systemctl is-active --quiet destiny-incus.service
+$localIncusActive = ($LASTEXITCODE -eq 0)
+& sudo systemctl is-active --quiet incus.service
+$systemIncusActive = ($LASTEXITCODE -eq 0)
+if (-not $localIncusActive -and -not $systemIncusActive) {
+    & sudo systemctl --no-pager --full status destiny-incus.service
+    & sudo journalctl --no-pager -u destiny-incus.service -n 100
+    throw 'Incus daemon service stopped unexpectedly; see journal above.'
+}
+& sudo $incusExecutable admin waitready --timeout 20
+if ($LASTEXITCODE -ne 0) {
+    & sudo systemctl --no-pager --full status destiny-incus.service
+    & sudo journalctl --no-pager -u destiny-incus.service -n 100
+    throw 'Incus daemon is not ready; see journal above.'
+}
 $pools = & sudo $incusExecutable storage list --format json
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Incus storage pools.' }
 if ((@($pools | ConvertFrom-Json).Count) -eq 0) {
