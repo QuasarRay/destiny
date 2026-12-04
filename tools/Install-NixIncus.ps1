@@ -120,8 +120,20 @@ if (-not $activeSystemIncus) {
     $unitName = 'destiny-incus.service'
     $unitPath = "/etc/systemd/system/$unitName"
     $daemon = (Get-Command incusd -ErrorAction Stop).Source
-    if (-not (Test-Path -LiteralPath $unitPath)) {
-        $unitText = @"
+    # Incus bridge dnsmasq requires DBus. Resolve it from Nix rather than
+    # exporting mixed glibc libraries into GitHub's Python test processes.
+    Push-Location -LiteralPath $root
+    try {
+        $dbusLib = (& nix --extra-experimental-features 'nix-command flakes' build `
+            --no-link --print-out-paths '.#incusLibDbus') -join ''
+        if ($LASTEXITCODE -ne 0 -or -not $dbusLib) {
+            throw 'Cannot resolve the Nix DBus library for Incus.'
+        }
+    } finally { Pop-Location }
+    if (-not (Test-Path -LiteralPath (Join-Path $dbusLib 'lib') -PathType Container)) {
+        throw 'Nix DBus shared-library directory is missing.'
+    }
+    $unitText = @"
 [Unit]
 Description=Destiny Incus daemon from a Nix-managed tool profile
 After=network-online.target
@@ -130,6 +142,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=PATH=${toolsBin}:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=LD_LIBRARY_PATH=$dbusLib/lib
 ExecStart=$daemon --group incus-admin
 Restart=on-failure
 RestartSec=2
@@ -137,19 +150,20 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 "@
-        $tempUnit = Join-Path ([IO.Path]::GetTempPath()) "destiny-incus-$PID.service"
-        try {
-            [IO.File]::WriteAllText($tempUnit, $unitText)
-            & sudo install -m 0644 -- $tempUnit $unitPath
-            if ($LASTEXITCODE -ne 0) { throw 'Unable to install Incus systemd unit.' }
-        } finally {
-            Remove-Item -LiteralPath $tempUnit -Force -ErrorAction SilentlyContinue
-        }
+    $tempUnit = Join-Path ([IO.Path]::GetTempPath()) "destiny-incus-$PID.service"
+    try {
+        [IO.File]::WriteAllText($tempUnit, $unitText)
+        & sudo install -m 0644 -- $tempUnit $unitPath
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to install Incus systemd unit.' }
+    } finally {
+        Remove-Item -LiteralPath $tempUnit -Force -ErrorAction SilentlyContinue
     }
     & sudo systemctl daemon-reload
     if ($LASTEXITCODE -ne 0) { throw 'Could not reload systemd.' }
     & sudo systemctl enable --now $unitName
     if ($LASTEXITCODE -ne 0) { throw 'Could not start Nix-managed Incus daemon.' }
+    & sudo systemctl restart $unitName
+    if ($LASTEXITCODE -ne 0) { throw 'Could not restart Nix-managed Incus with updated dependencies.' }
 }
 
 # System containers are privileged to manage the host through the daemon.
