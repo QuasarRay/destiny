@@ -217,7 +217,7 @@ impl DockerGuard {
             "shadow-db",
             "sudo",
             &[
-                "incus",
+                incus.as_str(),
                 "launch",
                 "destiny-ci-postgres",
                 &name,
