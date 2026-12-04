@@ -74,7 +74,13 @@ if ($PSCmdlet.ShouldProcess($profile, 'Install the complete Destiny CI/host depe
 $toolsBin = Join-Path $profile 'bin'
 if (Test-Path -LiteralPath $toolsBin) {
     $env:PATH = "${toolsBin}:$env:PATH"
-    if ($env:GITHUB_PATH) { Add-Content -LiteralPath $env:GITHUB_PATH -Value $toolsBin }
+    if ($env:GITHUB_PATH) {
+        # GitHub prepends every GITHUB_PATH entry in order. Keep the runner's
+        # native PowerShell and Python launcher ahead of Nix tools to prevent
+        # Nix's newer glibc/libdl runtime from entering Ubuntu Python processes.
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $toolsBin
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value '/usr/bin'
+    }
 }
 $env:DESTINY_SUSPEND_HASH_PROVENANCE = 'true'
 if ($env:GITHUB_ENV) {
