@@ -212,6 +212,7 @@ impl DockerGuard {
             &["network", "create", "--label", &self.label, &self.network],
         )?;
         let name = format!("{}-db", self.network);
+        let incus = env::var("DESTINY_INCUS_BIN").unwrap_or_else(|_| "incus".into());
         external::run(
             "shadow-db",
             "sudo",
@@ -229,7 +230,7 @@ impl DockerGuard {
             Ok(external::command_status(
                 Command::new("sudo")
                     .args([
-                        "incus",
+                        &incus,
                         "exec",
                         &name,
                         "--",
@@ -250,7 +251,7 @@ impl DockerGuard {
         })?;
         let instances: serde_json::Value = serde_json::from_str(&external::output(
             "sudo",
-            &["incus", "list", &name, "--format=json"],
+            &[&incus, "list", &name, "--format=json"],
         )?)?;
         let address = instances
             .as_array()
@@ -355,8 +356,9 @@ impl DockerGuard {
             Err(e) => results.push(Err(e)),
         }
         let instance = format!("{}-db", self.network);
+        let incus = env::var("DESTINY_INCUS_BIN").unwrap_or_else(|_| "incus".into());
         let status = external::command_status(
-            Command::new("sudo").args(["incus", "delete", &instance, "--force"]),
+            Command::new("sudo").args([&incus, "delete", &instance, "--force"]),
             Duration::from_secs(90),
         );
         match status {
