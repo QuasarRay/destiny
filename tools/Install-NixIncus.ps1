@@ -116,7 +116,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=PATH=$toolsBin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=${toolsBin}:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=$daemon --group incus-admin
 Restart=on-failure
 RestartSec=2
