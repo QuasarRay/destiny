@@ -59,6 +59,10 @@
     {
       # A single Nix-managed profile can be installed from CachyOS or Ubuntu:
       # nix profile install --profile <path> .#ci-tools
+      # Expose only the Nix DBus shared-library closure for the Incus service.
+      # Do not publish this library path globally in CI: Ubuntu Python uses a
+      # different glibc ABI.
+      packages.${system}.incusLibDbus = nixpkgs.lib.getLib pkgs.dbus;
       packages.${system}.ci-tools = pkgs.buildEnv {
         name = "destiny-ci-tools";
         paths = toolPackages;
