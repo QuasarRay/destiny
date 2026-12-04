@@ -19,9 +19,17 @@ if ($Namespace -notmatch '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') {
     throw 'Namespace must be a DNS label.'
 }
 $resolved = (Resolve-Path -LiteralPath $Kubeconfig).Path
+# Resolve missing Helm/kubectl through the same pinned Nix dependency profile
+# as native development and CI. This does not start Incus or any chaos workload.
+$missing = @('kubectl', 'helm') | Where-Object {
+    -not (Get-Command $_ -ErrorAction SilentlyContinue)
+}
+if ($missing.Count -gt 0) {
+    & (Join-Path $PSScriptRoot 'Install-NixIncus.ps1')
+}
 foreach ($tool in @('kubectl', 'helm')) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "$tool is missing; enter the Nix devShell first: nix develop"
+        throw "The Nix dependency setup did not provide $tool."
     }
 }
 
