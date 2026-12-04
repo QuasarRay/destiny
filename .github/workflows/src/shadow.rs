@@ -188,6 +188,7 @@ struct DockerGuard {
     network: String,
     label: String,
     cleanup_finished: bool,
+    db_ip: Option<String>,
 }
 
 impl DockerGuard {
@@ -198,10 +199,13 @@ impl DockerGuard {
             label: format!("destiny.ci.shadow={name}"),
             network: name,
             cleanup_finished: false,
+            db_ip: None,
         })
     }
 
-    fn database(&self) -> Result<()> {
+    /// Starts PostgreSQL as a disposable Incus NixOS system container.
+    /// Kubernetes/Kind containers and images remain unchanged.
+    fn database(&mut self) -> Result<()> {
         external::run(
             "shadow-network",
             "docker",
@@ -210,36 +214,18 @@ impl DockerGuard {
         let name = format!("{}-db", self.network);
         external::run(
             "shadow-db",
-            "docker",
-            &[
-                "run",
-                "-d",
-                "--name",
-                &name,
-                "--label",
-                &self.label,
-                "--network",
-                &self.network,
-                "--network-alias",
-                "shadow-db",
-                "--tmpfs",
-                "/var/lib/postgresql/data",
-                "-e",
-                "POSTGRES_DB=shadow",
-                "-e",
-                "POSTGRES_USER=shadow",
-                "-e",
-                "POSTGRES_PASSWORD=shadow",
-                "postgres:17-bookworm",
-            ],
+            "sudo",
+            &["incus", "launch", "destiny-ci-postgres", &name, "--ephemeral"],
         )?;
-        external::retry_until("PostgreSQL readiness", Duration::from_secs(60), || {
+        external::retry_until("PostgreSQL readiness", Duration::from_secs(120), || {
             Ok(external::command_status(
-                Command::new("docker")
+                Command::new("sudo")
                     .args([
+                        "incus",
                         "exec",
                         &name,
-                        "pg_isready",
+                        "--",
+                        "/run/current-system/sw/bin/pg_isready",
                         "-q",
                         "-h",
                         "127.0.0.1",
@@ -250,15 +236,37 @@ impl DockerGuard {
                     ])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null()),
-                Duration::from_secs(3),
+                Duration::from_secs(8),
             )?
             .success())
-        })
+        })?;
+        let instances: serde_json::Value = serde_json::from_str(&external::output(
+            "sudo",
+            &["incus", "list", &name, "--format=json"],
+        )?)?;
+        let address = instances
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["name"] == name))
+            .and_then(|entry| entry["state"]["network"]["eth0"]["addresses"].as_array())
+            .and_then(|addresses| {
+                addresses.iter().find(|address| {
+                    address["family"] == "inet" && address["scope"] == "global"
+                })
+            })
+            .and_then(|address| address["address"].as_str())
+            .ok_or_else(|| fail("Incus PostgreSQL instance has no private IPv4 address"))?;
+        self.db_ip = Some(address.to_owned());
+        Ok(())
     }
 
     fn candidate(&self, image: &str, faulty: bool) -> Result<String> {
         let role = if faulty { "faulty" } else { "candidate" };
         let name = format!("{}-{role}", self.network);
+        let db_ip = self
+            .db_ip
+            .as_deref()
+            .ok_or_else(|| fail("PostgreSQL Incus instance has not started"))?;
+        let db_url = format!("DATABASE_URL=postgres://shadow:shadow@{db_ip}:5432/shadow");
         let mut args = vec![
             "run",
             "-d",
@@ -271,7 +279,7 @@ impl DockerGuard {
             "--network",
             &self.network,
             "-e",
-            "DATABASE_URL=postgres://shadow:shadow@shadow-db:5432/shadow",
+            &db_url,
             "-e",
             "DESTINY_ROLE=shadow",
             "-e",
@@ -337,6 +345,18 @@ impl DockerGuard {
                 }
             }
             Err(e) => results.push(Err(e)),
+        }
+        let instance = format!("{}-db", self.network);
+        let status = external::command_status(
+            Command::new("sudo").args(["incus", "delete", &instance, "--force"]),
+            Duration::from_secs(90),
+        );
+        if let Err(error) = status {
+            results.push(Err(error));
+        } else if let Ok(code) = status {
+            if !code.success() {
+                results.push(Err(fail(format!("Incus PostgreSQL cleanup failed: {code}"))));
+            }
         }
         failures(results)
     }
