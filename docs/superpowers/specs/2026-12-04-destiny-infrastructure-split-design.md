@@ -1,36 +1,33 @@
-# Destiny infrastructure split (2026-12-04)
+# Destiny Nix + Incus infrastructure design (revised 2026-12-04)
 
-## Target environments
+## Scope of current migration
 
-- **GitHub Actions:** conventional Kubernetes with Agones on Talos Linux nodes. Incus manages infrastructure; NixOS is used for separate build/support instances, **not** as the Talos node operating system.
-- **CachyOS laptop:** Rūsternetes binaries execute as host processes. Nix provides host dependencies; Destiny services run directly on the host for ordinary iteration.
-- **Local chaos mode:** actual OCI Pods and Litmus infrastructure are started only when explicitly requested.
+**Keep Kubernetes completely unchanged.** GitHub Actions continues to use the existing Kind/Agones cluster, Docker image build/import, manifests, GameServer readiness and existing acceptance tests. Talos and EKS emulation are deferred. The CachyOS K3s script remains available; this change does not install or modify Rūsternetes.
 
-## Compatibility boundaries
+**Replace non-Kubernetes helper containers only.** The standalone `postgres:17-bookworm` container used for the shadow comparison's disposable database is replaced with an ephemeral **Incus NixOS system container**. The Destiny OCI images are retained because the same images are exercised by the existing Kubernetes tests and the differential oracle.
 
-1. Upstream Agones compatibility with Rūsternetes has not been demonstrated. Admission webhooks, APIService aggregation, Pod status transitions, UDP/hostPort and GameServer readiness require verification.
-2. Agones controllers and SDK sidecars run in Pods and therefore cannot be active on fake, container-free nodes. Rūsternetes's optional youki runtime removes the Docker/Podman daemon but **does not** remove OCI-container overhead.
-3. Litmus-core installs operators and CRDs; it cannot inject Pod faults against native host processes. Never deploy chaos experiments as part of normal development.
-4. Talos is a node OS, not a NixOS application image. Incus Talos VMs require reliable nested virtualization. Standard GitHub-hosted nested virtualization is not guaranteed.
-5. The existing CI Rust `cluster::smoke` provisions Kind, uses Docker image IDs and loads images via Kind. Changing the OS backend requires a separate Talos image-distribution, node-provisioning and cleanup implementation. The existing acceptance checks must remain intact.
+**Install missing user-space dependencies through Nix** on both CachyOS and GitHub's Ubuntu runners. `flake.nix` pins nixpkgs, provides `ci-tools`, and defines `ciSupport` and `ciPostgres` NixOS Incus image configurations. The initial Nix bootstrap necessarily uses the official Nix installer; everything after that is Nix-managed. On a non-NixOS host, the Nix-provided Incus daemon is enabled through a dedicated systemd service, without replacing the OS or K3s.
 
-## Changes authorized
+**Litmus** remains an opt-in Helm installation targeting an explicit existing Kubernetes kubeconfig; its CLI prerequisites are installed by Nix. No experiments are scheduled and no additional tests or workflows are introduced.
 
-- Add Nix-based host development dependencies, without replacing CachyOS.
-- Provide opt-in Rūsternetes host setup and Litmus-core installation/verification.
-- Preserve the existing CI workflow and existing tests. Only modify their existing implementation when the replacement is functionally equivalent and verified.
-- Keep existing K3s script as a documented fallback until Rūsternetes + Agones compatibility is proven.
+## Existing tests that must remain
 
-## Acceptance conditions
+- Rust workflow tool build, existing repository policy/contract tests.
+- Docker-built Destiny image candidate identity used by the Kind/Agones smoke test.
+- Shadow fixture comparisons, live-capture replay, mutation-negative controls, and real Agones Fleet readiness.
+- Kubernetes manifests, API version, cluster smoke, Helm Agones and existing artifact handling.
+- Canary promotion guard, currently disabled during provenance suspension.
 
-- Nix shell resolves the documented tools and does not start containers.
-- Host Rūsternetes binary starts with a loopback-only API endpoint and remains separate from K3s.
-- Litmus installation is opt-in, targets an explicit kubeconfig, installs **no** ChaosExperiment/ChaosEngine resources, and supports verification/upgrade.
-- CI continues to execute the existing differential, negative control, Agones readiness, and real network checks.
-- No new test suites or GitHub Actions workflows are introduced.
+## Hash behavior
 
-## Outstanding upstream dependencies
+`DESTINY_SUSPEND_HASH_PROVENANCE=true` skips the **checked-in CI Rust executable/source hash inventory**. It does not disable Nix store content integrity, downloaded release checksums, OCI image identity checks, or comparison correctness assertions. Canary promotion remains disabled while provenance is suspended.
 
-- Implement and validate a Talos-on-Incus VM provisioner plus an Incus NixOS support image, using official or verified images and suitable GitHub-hosted/self-hosted runner capabilities.
-- Replace `cluster::smoke`'s Kind-specific image injection and lifecycle with Talos equivalents **before** switching CI's default provider.
-- Prove Agones + Litmus-core functionality on the selected Rūsternetes commit in an isolated cluster. Do not silently drop Agones checks.
+## Runtime boundaries
+
+The new NixOS database container runs on the Incus private bridge and is only intended for disposable CI validation; it contains the fixed `shadow` test account. The application candidate Docker container accesses its private Incus address through the host routing; connectivity must be validated on the actual GitHub runner. Incus host bridge and Docker networking are distinct, and the migration is incomplete until that network route and clean teardown pass.
+
+## Remaining verification
+
+No local CachyOS or GitHub-hosted CI run has yet been confirmed to pass the new Incus integration. Missing Nix tooling, Incus capabilities, NixOS image activation, package closure errors or blocked cross-bridge traffic must fail visibly rather than silently reverting to Docker PostgreSQL.
+
+See `tools/Install-NixIncus.ps1`, `tools/Install-Litmus.ps1` and the existing `.github/workflows/destiny-shadow.yml`.
