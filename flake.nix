@@ -10,6 +10,8 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       toolPackages = with pkgs; [
+        acl
+        attr
         autoconf
         automake
         bash
