@@ -183,7 +183,7 @@ $aaBase = '/etc/apparmor.d/abstractions/base'
 if ((Test-Path -LiteralPath '/sys/kernel/security/apparmor') -and
     (Test-Path -LiteralPath $aaBase -PathType Leaf)) {
     $aaContents = Get-Content -LiteralPath $aaBase -Raw
-    if ($aaContents -notmatch 'include(?:\\s+if\\s+exists)?\\s*<abstractions/base\\.d>') {
+    if ($aaContents -notmatch 'include(?:\s+if\s+exists)?\s*<abstractions/base\.d>') {
         throw 'AppArmor base lacks an abstraction extension. Configure a narrowly scoped Nix store policy manually before initializing Incus.'
     }
     $aaDir = '/etc/apparmor.d/abstractions/base.d'
