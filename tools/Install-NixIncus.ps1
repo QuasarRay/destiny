@@ -175,14 +175,24 @@ function Import-Image([string] $Configuration, [string] $Alias) {
         $filesystem = (& nix --extra-experimental-features 'nix-command flakes' build `
             --no-link --print-out-paths "$path.squashfs") -join ''
         if ($LASTEXITCODE -ne 0) { throw "Nix squashfs build failed: $Configuration" }
-        $metaTar = Join-Path $metadata 'tarball/nixos-system-x86_64-linux.tar.xz'
-        if (-not (Test-Path -LiteralPath $metaTar -PathType Leaf)) {
-            throw "Generated Incus metadata is missing: $metaTar"
+        # NixOS changed the metadata archive's name across releases.
+        $metadataDir = Join-Path $metadata 'tarball'
+        $metadataArchives = @(Get-ChildItem -LiteralPath $metadataDir -Filter '*.tar.xz' -File)
+        if ($metadataArchives.Count -ne 1) {
+            throw "Expected one Incus metadata archive in: $metadataDir"
         }
-        if (-not (Test-Path -LiteralPath $filesystem -PathType Leaf)) {
-            throw "Generated NixOS filesystem is missing: $filesystem"
+        $metaTar = $metadataArchives[0].FullName
+        # The squashfs derivation may output a directory containing an image.
+        $rootfs = if (Test-Path -LiteralPath $filesystem -PathType Leaf) {
+            $filesystem
+        } else {
+            $images = @(Get-ChildItem -LiteralPath $filesystem -Filter '*.squashfs' -File)
+            if ($images.Count -ne 1) {
+                throw "Expected one NixOS squashfs root filesystem in: $filesystem"
+            }
+            $images[0].FullName
         }
-        & sudo $incusExecutable image import $metaTar $filesystem --alias $Alias
+        & sudo $incusExecutable image import $metaTar $rootfs --alias $Alias
         if ($LASTEXITCODE -ne 0) { throw "Incus image import failed: $Configuration" }
     } finally { Pop-Location }
 }
